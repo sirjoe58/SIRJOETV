@@ -37,23 +37,37 @@ const http=require('http'),{Readable}=require('stream');let source='',token='',s
 const hls=u=>/\.m3u8/i.test(u);
 const mime=u=>/\.mp4(\?|$)/i.test(u)?'video/mp4':/\.mkv(\?|$)/i.test(u)?'video/x-matroska':/\.avi(\?|$)/i.test(u)?'video/avi':'video/mpeg';
 const features='DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000';
-async function serve(q,res){if(q.url!=='/'+token){res.writeHead(404);return res.end()}asked++;
+const UA={'User-Agent':'VLC/3.0.20 LibVLC/3.0.20'};let info={type:'video/mpeg',size:0},seen='';
+// Chiede al fornitore formato e dimensione prima di coinvolgere la TV
+async function probe(u){info={type:mime(u),size:0};if(hls(u))return;
+const c=new AbortController(),timer=setTimeout(()=>c.abort(),10000);
+try{const r=await fetch(u,{headers:{...UA,Range:'bytes=0-0'},signal:c.signal});
+if(!r.ok)throw new Error('il fornitore risponde '+r.status);
+info.size=+((r.headers.get('content-range')||'').split('/')[1]||(r.status===200&&r.headers.get('content-length'))||0)||0;
+const t=r.headers.get('content-type')||'';if(/text|json|html/i.test(t))throw new Error('il fornitore non manda un video ('+t+')');
+if(/mpegurl/i.test(t))throw new Error('lista HLS senza estensione, non supportata')}
+finally{clearTimeout(timer);c.abort()}}
+async function serve(q,res){if(q.url!=='/'+token){res.writeHead(404);return res.end()}asked++;seen=q.method;
 const c=new AbortController();res.on('close',()=>c.abort());res.on('error',()=>{});
-const head={'Content-Type':mime(source),'transferMode.dlna.org':'Streaming','contentFeatures.dlna.org':features};
-try{if(hls(source)){res.writeHead(200,head);if(q.method!=='HEAD')await record(source,res,c.signal);return res.end()}
-const r=await fetch(source,{headers:q.headers.range?{Range:q.headers.range}:{},signal:c.signal});
-for(const h of['content-length','content-range','accept-ranges']){const v=r.headers.get(h);if(v)head[h]=v}
-res.writeHead(r.status,head);if(q.method==='HEAD'){c.abort();return res.end()}
-const body=Readable.fromWeb(r.body);body.on('error',()=>res.destroy());body.pipe(res)}catch{res.destroy()}}
+const head={'Content-Type':info.type,'transferMode.dlna.org':'Streaming','contentFeatures.dlna.org':dlna()};
+if(info.size){head['Accept-Ranges']='bytes';head['Content-Length']=info.size}
+try{if(q.method==='HEAD'){res.writeHead(200,head);return res.end()}
+if(hls(source)){res.writeHead(200,head);await record(source,res,c.signal);return res.end()}
+const range=info.size&&q.headers.range;
+const r=await fetch(source,{headers:range?{...UA,Range:range}:UA,signal:c.signal});
+if(range&&r.status===206){head['Content-Range']=r.headers.get('content-range');head['Content-Length']=r.headers.get('content-length')}
+res.writeHead(r.status,head);const body=Readable.fromWeb(r.body);body.on('error',()=>res.destroy());body.pipe(res)}catch{res.destroy()}}
+const dlna=()=>info.size?features:features.replace('OP=01','OP=00');
 async function bridge(u,tvHost){source=u;token=Math.random().toString(36).slice(2)+(mime(u)==='video/mp4'?'.mp4':mime(u)==='video/mpeg'?'.ts':'.mkv');
 if(!server){server=http.createServer(serve);await new Promise(z=>server.listen(0,'0.0.0.0',z))}
 const ip=await new Promise((ok,no)=>{const s=dgram.createSocket('udp4');s.on('error',no);s.connect(1900,tvHost,()=>{ok(s.address().address);s.close()})});
 return `http://${ip}:${server.address().port}/${token}`}
 ipcMain.handle('cast',async(_,i,u)=>{const t=tvs[i];if(!t)return{ok:false,err:'TV non trovata'};
 try{await soap(t,'Stop','').catch(()=>{});if(!u){source=token='';return{ok:true}}
-if(!/^https?:/i.test(u))return{ok:false,err:'indirizzo non http'};asked=0;
+if(!/^https?:/i.test(u))return{ok:false,err:'indirizzo non http'};asked=0;seen='';
+await probe(u);
 const local=await bridge(u,new URL(t.control).hostname);
-const didl=`<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="-1" restricted="1"><dc:title>SirJoe TV</dc:title><upnp:class>object.item.videoItem</upnp:class><res protocolInfo="http-get:*:${mime(u)}:${features}">${local}</res></item></DIDL-Lite>`;
+const didl=`<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="-1" restricted="1"><dc:title>SirJoe TV</dc:title><upnp:class>object.item.videoItem</upnp:class><res protocolInfo="http-get:*:${info.type}:${dlna()}"${info.size?` size="${info.size}"`:''}>${local}</res></item></DIDL-Lite>`;
 await soap(t,'SetAVTransportURI',`<CurrentURI>${local}</CurrentURI><CurrentURIMetaData>${xml(didl)}</CurrentURIMetaData>`);
 await soap(t,'Play','<Speed>1</Speed>');return{ok:true}}
-catch(e){return{ok:false,err:e.message+', richieste della TV al PC: '+asked}}});
+catch(e){return{ok:false,err:e.message+', richieste della TV al PC: '+asked+' '+seen+', formato '+info.type+', byte '+info.size}}});
