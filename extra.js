@@ -28,3 +28,13 @@ btn(b,'Apri in VLC',async()=>{if(await desk.vlc(c.url))stop();else note('VLC non
 $('v').addEventListener('timeupdate',()=>{const c=list[cur],d=$('v').duration;if(c&&c.type!='Diretta'&&isFinite(d))dur[c.url]=d,W('dur',dur)});
 addEventListener('keydown',e=>{if($('pl').style.display=='flex'&&(e.key=='PageUp'||e.key=='PageDown')){e.preventDefault();play(cur+(e.key=='PageUp'?1:-1))}});
 fill();loadEpg();
+
+// Trasmetti alla TV (solo Windows)
+let tvOn=-1,tvNames=[];
+const bar2=bar;
+bar=()=>{bar2();if(!window.desk)return;const b=$('bar'),c=list[cur];
+btn(b,'Trasmetti alla TV',async()=>{note('Cerco le TV in rete…');tvNames=await desk.scan();bar();if(!tvNames.length)note('Nessuna TV trovata: controlla che sia accesa e sulla stessa rete.')});
+tvNames.forEach((n,i)=>btn(b,n,async()=>{stop();note('Invio a '+n+'…');if(await desk.cast(i,c.url)){tvOn=i;bar();note('In riproduzione su '+n)}else note(n+' non ha accettato questo canale.')},i==tvOn));
+if(tvOn>=0)btn(b,'Ferma sulla TV',async()=>{await desk.cast(tvOn,'');tvOn=-1;play(cur)})};
+const play2=play;
+play=i=>{play2(i);if(window.desk&&tvOn>=0){const c=list[cur];stop();desk.cast(tvOn,c.url).then(ok=>note(ok?c.name+' sulla TV':'La TV non ha accettato questo canale.'))}};

@@ -13,3 +13,22 @@ const done=new Set();while(!signal.aborted){const r=await get(u),t=await r.text(
 if(t.includes('#EXT-X-STREAM-INF')){u=urls[0];continue}if(/#EXT-X-KEY:METHOD=(?!NONE)/.test(t))return;
 for(const s of urls)if(!done.has(s)){done.add(s);out.write(Buffer.from(await(await get(s)).arrayBuffer()))}
 if(t.includes('#EXT-X-ENDLIST'))return;await new Promise(z=>setTimeout(z,3000))}}
+
+// Trasmissione alla TV (DLNA)
+const dgram=require('dgram'),os=require('os');let tvs=[];
+const xml=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const tag=(s,t)=>(s.match(new RegExp('<'+t+'>\\s*([^<]*?)\\s*</'+t+'>'))||[])[1];
+ipcMain.handle('scan',async()=>{const found=new Set(),socks=[];
+const msg=Buffer.from('M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 2\r\nST: urn:schemas-upnp-org:service:AVTransport:1\r\n\r\n');
+for(const n of Object.values(os.networkInterfaces()).flat())if(n.family==='IPv4'&&!n.internal){const s=dgram.createSocket('udp4');socks.push(s);s.on('error',()=>{});
+s.on('message',m=>{const l=String(m).match(/^location:\s*(\S+)/im);if(l)found.add(l[1])});s.bind(0,n.address,()=>{for(let i=0;i<2;i++)s.send(msg,1900,'239.255.255.250')})}
+await new Promise(r=>setTimeout(r,3000));socks.forEach(s=>s.close());
+const list=await Promise.all([...found].map(async u=>{try{const d=await(await fetch(u,{signal:AbortSignal.timeout(3000)})).text();
+const sv=(d.match(/<service>[\s\S]*?<\/service>/g)||[]).find(x=>x.includes(':AVTransport:'));if(!sv)return null;
+return{name:tag(d,'friendlyName')||'TV',control:new URL(tag(sv,'controlURL'),tag(d,'URLBase')||u).href}}catch{return null}}));
+tvs=list.filter(x=>x);return tvs.map(t=>t.name)});
+async function soap(t,action,args){const type='urn:schemas-upnp-org:service:AVTransport:1';
+const body=`<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:${action} xmlns:u="${type}"><InstanceID>0</InstanceID>${args}</u:${action}></s:Body></s:Envelope>`;
+const r=await fetch(t.control,{method:'POST',headers:{'Content-Type':'text/xml; charset="utf-8"',SOAPACTION:`"${type}#${action}"`},body,signal:AbortSignal.timeout(8000)});if(!r.ok)throw r.status}
+ipcMain.handle('cast',async(_,i,u)=>{const t=tvs[i];if(!t)return false;try{await soap(t,'Stop','').catch(()=>{});
+if(u){await soap(t,'SetAVTransportURI',`<CurrentURI>${xml(u)}</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>`);await soap(t,'Play','<Speed>1</Speed>')}return true}catch{return false}});

@@ -1,3 +1,3 @@
-{"name":"sirjoe-tv","version":"1.1.0","description":"Player M3U","author":"Sergio Mantovani","main":"main.js",
+{"name":"sirjoe-tv","version":"1.2.0","description":"Player M3U","author":"Sergio Mantovani","main":"main.js",
 "devDependencies":{"electron":"33.2.0","electron-builder":"25.1.8"},
 "build":{"appId":"it.sirjoe.tv","productName":"SirJoe TV","files":["*.js","web/**"],"win":{"target":"nsis"}}}
