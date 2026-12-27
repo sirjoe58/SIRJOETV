@@ -18,15 +18,16 @@ if(t.includes('#EXT-X-ENDLIST'))return;await new Promise(z=>setTimeout(z,3000))}
 const dgram=require('dgram'),os=require('os');let tvs=[];
 const xml=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const tag=(s,t)=>(s.match(new RegExp('<'+t+'>\\s*([^<]*?)\\s*</'+t+'>'))||[])[1];
-ipcMain.handle('scan',async()=>{const found=new Set(),socks=[];
+ipcMain.handle('scan',async(_,ip)=>{ip=/^(\d{1,3}\.){3}\d{1,3}$/.test(ip||'')?ip:'';const found=new Set(),socks=[];
 const msgs=['urn:schemas-upnp-org:service:AVTransport:1','urn:schemas-upnp-org:device:MediaRenderer:1','ssdp:all'].map(st=>Buffer.from('M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 2\r\nST: '+st+'\r\n\r\n'));
 for(const n of Object.values(os.networkInterfaces()).flat())if(n.family==='IPv4'&&!n.internal){const s=dgram.createSocket('udp4');socks.push(s);s.on('error',()=>{});
-s.on('message',m=>{const l=String(m).match(/^location:\s*(\S+)/im);if(l)found.add(l[1])});s.bind(0,n.address,()=>{const send=()=>msgs.forEach(x=>s.send(x,1900,'239.255.255.250',()=>{}));send();setTimeout(()=>{try{send()}catch{}},1000)})}
+s.on('message',m=>{const l=String(m).match(/^location:\s*(\S+)/im);if(l)found.add(l[1])});s.bind(0,n.address,()=>{try{s.setMulticastInterface(n.address);s.setMulticastTTL(4)}catch{}const send=()=>msgs.forEach(x=>{s.send(x,1900,'239.255.255.250',()=>{});if(ip)s.send(x,1900,ip,()=>{})});send();setTimeout(()=>{try{send()}catch{}},1000)})}
 await new Promise(r=>setTimeout(r,5000));socks.forEach(s=>s.close());
+const answers=found.size;if(ip)found.add('http://'+ip+':55000/dmr/ddd.xml');
 const list=await Promise.all([...found].map(async u=>{try{const d=await(await fetch(u,{signal:AbortSignal.timeout(3000)})).text();
 const sv=(d.match(/<service>[\s\S]*?<\/service>/g)||[]).find(x=>x.includes(':AVTransport:'));if(!sv)return null;
 return{name:tag(d,'friendlyName')||'TV',control:new URL(tag(sv,'controlURL'),tag(d,'URLBase')||u).href}}catch{return null}}));
-tvs=[...new Map(list.filter(x=>x).map(t=>[t.control,t])).values()];return{names:tvs.map(t=>t.name),answers:found.size}});
+tvs=[...new Map(list.filter(x=>x).map(t=>[t.control,t])).values()];return{names:tvs.map(t=>t.name),answers}});
 async function soap(t,action,args){const type='urn:schemas-upnp-org:service:AVTransport:1';
 const body=`<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:${action} xmlns:u="${type}"><InstanceID>0</InstanceID>${args}</u:${action}></s:Body></s:Envelope>`;
 const r=await fetch(t.control,{method:'POST',headers:{'Content-Type':'text/xml; charset="utf-8"',SOAPACTION:`"${type}#${action}"`},body,signal:AbortSignal.timeout(8000)});if(!r.ok)throw r.status}
