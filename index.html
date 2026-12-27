@@ -1,0 +1,65 @@
+<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SirJoe TV</title>
+<style>
+:root{--bg:#14213d;--p:#1f3158;--t:#f2f5fb;--m:#9fb0d0;--a:#ffc857}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:17px "Segoe UI",Roboto,sans-serif;height:100vh;display:flex;flex-direction:column}
+header{display:flex;gap:8px;padding:10px;flex-wrap:wrap}button,input,select{font:inherit;color:var(--t);background:var(--p);border:2px solid transparent;border-radius:6px;padding:8px 12px}
+:focus{outline:none;border-color:var(--a)!important}.on{background:var(--a);color:var(--bg)}#url{flex:1;min-width:160px}
+main{flex:1;display:flex;min-height:0}#groups{width:230px;overflow:auto;padding:0 10px}#groups button{display:block;width:100%;text-align:left;margin-bottom:4px}
+#grid{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;align-content:start;padding:0 10px 20px}
+.c{height:150px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;overflow:hidden}.c img{max-width:100%;height:80px;object-fit:contain}.c span{font-size:14px;max-height:2.6em;overflow:hidden}
+#pl{position:fixed;inset:0;background:#000;display:none;flex-direction:column}video{flex:1;min-height:0;width:100%}#bar{display:flex;gap:6px;padding:8px;flex-wrap:wrap;align-items:center}#msg{color:var(--m);padding:0 10px}
+</style>
+<header id="tabs"></header>
+<header><input id="url" placeholder="Indirizzo della lista M3U"><button id="load">Carica lista</button><label><button id="pick">Apri file</button><input id="file" type="file" hidden></label><input id="q" placeholder="Cerca"></header>
+<div id="msg">Carica una lista M3U per iniziare.</div>
+<main><nav id="groups"></nav><div id="grid"></div></main>
+<div id="pl"><video id="v" autoplay></video><div id="bar"></div></div>
+<script src="hls.min.js"></script><script src="mpegts.js"></script>
+<script>
+const $=i=>document.getElementById(i),S=(k,d)=>{try{return JSON.parse(localStorage[k])}catch{return d}},W=(k,v)=>localStorage[k]=JSON.stringify(v);
+let all=[],tab='Diretta',group='',serie='',list=[],cur=0,limit=200,hls,ts,fav=S('fav',[]),rec=S('rec',[]),pos=S('pos',{});
+function db(val){return new Promise(ok=>{const o=indexedDB.open('tv',1);o.onupgradeneeded=()=>o.result.createObjectStore('s');o.onsuccess=()=>{const s=o.result.transaction('s','readwrite').objectStore('s'),r=val?s.put(val,'l'):s.get('l');r.onsuccess=()=>ok(r.result)}})}
+function parse(t){const out=[];let c;for(let l of t.split(/\r?\n/)){l=l.trim();if(l.startsWith('#EXTINF')){const a=k=>(l.match(new RegExp(k+'="([^"]*)"'))||[])[1]||'';c={name:l.slice(l.replace(/"[^"]*"/g,m=>'_'.repeat(m.length)).indexOf(',')+1).trim(),logo:a('tvg-logo'),id:a('tvg-id'),group:a('group-title')||'Altro'}}else if(l&&l[0]!='#'&&c){c.url=l;const e=c.name.match(/^(.*?)[\s._-]*S\d{1,2}\s*E\d{1,3}/i);
+c.type=e||/\/series\//.test(l)||/\bserie(s| tv)\b/i.test(c.group)?'Serie':/\/movie\/|\.(mp4|mkv|avi)(\?|$)/i.test(l)||/film|movie|cinema vod/i.test(c.group)?'Film':'Diretta';c.serie=e?e[1]:c.name;out.push(c);c=null}}return out}
+async function use(t){const n=parse(t);if(!n.length)return $('msg').textContent='Nessun canale trovato: controlla che sia una lista M3U.';all=n;await db(n);group=serie='';draw()}
+async function load(u){$('msg').textContent='Carico la lista…';try{const r=await fetch(u);if(!r.ok)throw r.status;W('url',u);await use(await r.text())}catch(e){$('msg').textContent='Lista non scaricata ('+e+'). Controlla indirizzo e connessione.'}}
+function btn(p,text,fn,on){const b=document.createElement('button');b.textContent=text;b.onclick=fn;if(on)b.className='on';p.append(b);return b}
+function draw(keep){if(!keep)limit=200;$('tabs').innerHTML=$('groups').innerHTML=$('grid').innerHTML='';
+for(const t of['Diretta','Film','Serie','Continua','Preferiti','Recenti'])btn($('tabs'),t,()=>{tab=t;group=serie='';draw()},t==tab);
+const has=u=>all.find(c=>c.url==u);
+let base=$('q').value?all:tab=='Continua'?rec.filter(u=>pos[u]).map(has).filter(x=>x):tab=='Preferiti'?fav.map(has).filter(x=>x):tab=='Recenti'?rec.map(has).filter(x=>x):all.filter(c=>c.type==tab);
+base=base.filter(c=>unlocked||!hidden.includes(c.group));
+for(const g of['',...new Set(base.map(c=>c.group))])btn($('groups'),g||'Tutti i generi',()=>{group=g;serie='';draw()},g==group);
+const q=$('q').value.toLowerCase();list=base.filter(c=>(!group||c.group==group)&&c.name.toLowerCase().includes(q));
+let show=list;if(tab=='Serie'){if(serie){list=show=list.filter(c=>c.serie==serie);btn($('grid'),'Torna alle serie',()=>{serie='';draw()})}else show=[...new Map(list.map(c=>[c.serie,c])).values()]}
+show.slice(0,limit).forEach((c,i)=>{const folder=tab=='Serie'&&!serie,b=btn($('grid'),'',()=>{if(folder){serie=c.serie;draw()}else if(marking){fav=fav.includes(c.url)?fav.filter(x=>x!=c.url):[...fav,c.url];W('fav',fav);draw(1)}else play(i)});b.classList.add('c');if(c.logo){const m=new Image();m.loading='lazy';m.src=c.logo;m.onerror=()=>m.remove();b.append(m)}const s=document.createElement('span');s.textContent=folder?c.serie:c.name;b.append(s);if(!folder)extra(b,s,c)});
+if(show.length>limit)btn($('grid'),'Mostra altri',()=>{limit+=200;draw(1)});
+$('msg').textContent=all.length?show.length+' titoli':'Carica una lista M3U per iniziare.'}
+function stop(){hls&&hls.destroy();ts&&ts.destroy();hls=ts=null;$('v').removeAttribute('src');$('v').load()}
+function play(i){cur=(i+list.length)%list.length;const c=list[cur],v=$('v'),u=c.url;stop();$('pl').style.display='flex';
+rec=[u,...rec.filter(x=>x!=u)].slice(0,30);W('rec',rec);
+if(/\.m3u8/i.test(u)&&window.Hls&&Hls.isSupported()){hls=new Hls();hls.loadSource(u);hls.attachMedia(v);hls.on(Hls.Events.MANIFEST_PARSED,bar);hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED,bar)}
+else if((/\.ts(\?|$)/i.test(u)||c.type=='Diretta'&&!/\.\w{2,4}(\?|$)/.test(u))&&window.mpegts&&mpegts.isSupported()){ts=mpegts.createPlayer({type:'mpegts',isLive:true,url:u});ts.attachMediaElement(v);ts.load()}
+else v.src=u;
+v.onloadedmetadata=()=>{if(c.type!='Diretta'&&pos[u])v.currentTime=pos[u]};v.onerror=()=>note('Questo flusso non si apre: può essere spento o in un formato non supportato.');bar();v.play().catch(()=>{})}
+function note(t){const s=$('bar').querySelector('span');if(s)s.textContent=t}
+function close(){stop();$('pl').style.display='none';document.fullscreenElement&&document.exitFullscreen();draw(1)}
+function bar(){const b=$('bar'),c=list[cur],v=$('v');b.innerHTML='';
+btn(b,'Indietro',close);btn(b,'Precedente',()=>play(cur-1));btn(b,'Pausa / Play',()=>v.paused?v.play():v.pause()).focus();btn(b,'Successivo',()=>play(cur+1));
+if(c.type!='Diretta'){btn(b,'-30 s',()=>v.currentTime-=30);btn(b,'+30 s',()=>v.currentTime+=30)}
+btn(b,fav.includes(c.url)?'Togli dai preferiti':'Aggiungi ai preferiti',()=>{fav=fav.includes(c.url)?fav.filter(x=>x!=c.url):[...fav,c.url];W('fav',fav);bar()});
+btn(b,'Formato',()=>v.style.objectFit={contain:'cover',cover:'fill'}[v.style.objectFit||'contain']||'contain');
+btn(b,'Schermo intero',()=>document.fullscreenElement?document.exitFullscreen():$('pl').requestFullscreen());
+if(c.type!='Diretta'&&!/\.m3u8/i.test(c.url))btn(b,'Scarica',()=>{const n=c.name.replace(/[^\w àèéìòù.-]/g,'_')+'.'+((c.url.match(/\.(mp4|mkv|avi|ts)(\?|$)/i)||[])[1]||'mp4');window.Android?Android.download(c.url,n):desk.download(c.url,n);note('Download avviato')});
+const sel=(arr,now,set,label)=>{if(!arr||arr.length<1)return;const s=document.createElement('select');s.add(new Option(label+': spenti',-1));arr.forEach((t,i)=>s.add(new Option(label+': '+(t.name||t.lang||i+1),i)));s.value=now;s.onchange=()=>set(+s.value);b.append(s)};
+if(hls){sel(hls.audioTracks,hls.audioTrack,i=>i>=0&&(hls.audioTrack=i),'Audio');sel(hls.subtitleTracks,hls.subtitleTrack,i=>hls.subtitleTrack=i,'Sottotitoli')}
+const s=document.createElement('span');s.textContent=c.name;b.append(s)}
+setInterval(()=>{const c=list[cur],v=$('v');if($('pl').style.display=='flex'&&c&&c.type!='Diretta'&&v.currentTime>10){pos[c.url]=v.currentTime;W('pos',pos)}},5000);
+$('load').onclick=()=>load($('url').value.trim());$('pick').onclick=()=>$('file').click();$('file').onchange=async e=>use(await e.target.files[0].text());$('q').oninput=()=>draw();
+window.back=()=>{if($('pl').style.display=='flex')close();else if(serie){serie='';draw()}else return false;return true};
+addEventListener('keydown',e=>{if(e.key=='Escape')back();const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key],a=document.activeElement;if(!d||a.tagName=='SELECT'||(a.tagName=='INPUT'&&d[0]))return;
+const r=a.getBoundingClientRect(),root=$('pl').style.display=='flex'?$('pl'):document;let best,m=1e9;
+for(const x of root.querySelectorAll('button,input:not([type=file]),select')){if(x==a||!x.offsetParent)continue;const q=x.getBoundingClientRect(),dx=q.x+q.width/2-r.x-r.width/2,dy=q.y+q.height/2-r.y-r.height/2,f=dx*d[0]+dy*d[1];if(f<5)continue;const s=f+3*Math.abs(dx*d[1]+dy*d[0]);if(s<m){m=s;best=x}}
+if(best){e.preventDefault();best.focus();best.scrollIntoView({block:'nearest'})}});
+db().then(l=>{all=l||[];$('url').value=S('url','');draw();$('url').focus();if($('url').value)load($('url').value)});
+</script><script src="extra.js"></script></html>

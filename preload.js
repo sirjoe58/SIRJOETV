@@ -1,0 +1,1 @@
+const{contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('desk',{download:(u,n)=>ipcRenderer.send('dl',u,n),vlc:u=>ipcRenderer.invoke('vlc',u),record:(u,n)=>ipcRenderer.invoke('rec',u,n)});
