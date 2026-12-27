@@ -1,0 +1,40 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults: {run: {shell: bash}}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p desktop/web
+          cp main.js preload.js package.json desktop/
+          cp index.html extra.js desktop/web/
+          npm i --no-save --prefix libs hls.js@1.5.15 mpegts.js@1.7.3
+          cp libs/node_modules/hls.js/dist/hls.min.js libs/node_modules/mpegts.js/dist/mpegts.js desktop/web/
+          cd desktop && npm i && npx electron-builder --win --publish never
+      - uses: actions/upload-artifact@v4
+        with: {name: windows, path: desktop/dist/*.exe}
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.9'}
+      - run: |
+          M=android/app/src/main
+          mkdir -p $M/assets $M/java/it/sirjoe/tv
+          cp AndroidManifest.xml $M/
+          cp MainActivity.java PlayerActivity.java $M/java/it/sirjoe/tv/
+          cp settings.gradle gradle.properties android/
+          for f in *.gradle; do
+            [ "$f" = settings.gradle ] && continue
+            if grep -q namespace "$f"; then cp "$f" android/app/build.gradle; else cp "$f" android/build.gradle; fi
+          done
+          npm i --no-save --prefix libs hls.js@1.5.15 mpegts.js@1.7.3
+          cp index.html extra.js libs/node_modules/hls.js/dist/hls.min.js libs/node_modules/mpegts.js/dist/mpegts.js $M/assets/
+          cd android && gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: {name: android, path: android/app/build/outputs/apk/debug/*.apk}
