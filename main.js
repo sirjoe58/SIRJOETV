@@ -52,6 +52,7 @@ const c=new AbortController();res.on('close',()=>c.abort());res.on('error',()=>{
 const head={'Content-Type':info.type,'transferMode.dlna.org':'Streaming','contentFeatures.dlna.org':dlna()};
 if(info.size){head['Accept-Ranges']='bytes';head['Content-Length']=info.size}
 try{if(q.method==='HEAD'){res.writeHead(200,head);return res.end()}
+if(conv){res.writeHead(200,head);run(source,2,0,res,true);return}
 if(hls(source)){res.writeHead(200,head);await record(source,res,c.signal);return res.end()}
 const range=info.size&&q.headers.range;
 const r=await fetch(source,{headers:range?{...UA,Range:range}:UA,signal:c.signal});
@@ -62,12 +63,22 @@ async function bridge(u,tvHost){source=u;token=Math.random().toString(36).slice(
 if(!server){server=http.createServer(serve);await new Promise(z=>server.listen(0,'0.0.0.0',z))}
 const ip=await new Promise((ok,no)=>{const s=dgram.createSocket('udp4');s.on('error',no);s.connect(1900,tvHost,()=>{ok(s.address().address);s.close()})});
 return `http://${ip}:${server.address().port}/${token}`}
-ipcMain.handle('cast',async(_,i,u)=>{const t=tvs[i];if(!t)return{ok:false,err:'TV non trovata'};
+async function doCast(_,i,u,force){const t=tvs[i];if(!t)return{ok:false,err:'TV non trovata'};
 try{await soap(t,'Stop','').catch(()=>{});if(!u){source=token='';return{ok:true}}
-if(!/^https?:/i.test(u))return{ok:false,err:'indirizzo non http'};asked=0;seen='';
-await probe(u);
+if(!okUrl(u))return{ok:false,err:'indirizzo non valido'};asked=0;seen='';conv=!!force||!/^https?:/i.test(u);
+if(conv)info={type:'video/mpeg',size:0};else await probe(u);
 const local=await bridge(u,new URL(t.control).hostname);
 const didl=`<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="-1" restricted="1"><dc:title>SirJoe TV</dc:title><upnp:class>object.item.videoItem</upnp:class><res protocolInfo="http-get:*:${info.type}:${dlna()}"${info.size?` size="${info.size}"`:''}>${local}</res></item></DIDL-Lite>`;
 await soap(t,'SetAVTransportURI',`<CurrentURI>${local}</CurrentURI><CurrentURIMetaData>${xml(didl)}</CurrentURIMetaData>`);
 await soap(t,'Play','<Speed>1</Speed>');return{ok:true}}
-catch(e){return{ok:false,err:e.message+', richieste della TV al PC: '+asked+' '+seen+', formato '+info.type+', byte '+info.size}}});
+catch(e){if(!conv&&e.message.startsWith('errore'))return doCast(_,i,u,true);return{ok:false,err:e.message+', richieste della TV al PC: '+asked+' '+seen+', formato '+info.type+', byte '+info.size}}}
+ipcMain.handle('cast',doCast);
+// Motore FFmpeg: legge quasi ogni formato e lo converte al volo
+const okUrl=u=>/^(https?|rtsp|rtmp|udp|rtp):/i.test(u);let conv=false,ffServer,ffJob;
+function run(u,mode,start,res,tv){const exe=require('ffmpeg-static').replace('app.asar','app.asar.unpacked');
+const video=mode===1?['-c:v','copy']:['-c:v','libx264','-preset','veryfast','-crf','22','-pix_fmt','yuv420p','-vf',"scale='min(1920,iw)':-2",'-level','4.1'];
+const p=spawn(exe,['-loglevel','quiet',...(/^http/i.test(u)?['-user_agent',UA['User-Agent']]:[]),...(start>0?['-ss',String(start)]:[]),'-i',u,'-map','0:v:0?','-map','0:a:0?',...video,'-c:a',tv?'ac3':'aac','-ac','2','-f','mpegts','pipe:1'],{windowsHide:true});
+p.on('error',()=>res.destroy());p.stdout.pipe(res);res.on('close',()=>p.kill())}
+ipcMain.handle('ff',async(_,u,mode,start)=>{if(!okUrl(u))return'';ffJob={u,mode,start:+start||0,id:'/'+Math.random().toString(36).slice(2)};
+if(!ffServer){ffServer=http.createServer((q,res)=>{if(q.url!==ffJob.id){res.writeHead(404);return res.end()}res.writeHead(200,{'Content-Type':'video/mp2t','Access-Control-Allow-Origin':'*'});run(ffJob.u,ffJob.mode,ffJob.start,res)});await new Promise(z=>ffServer.listen(0,'127.0.0.1',z))}
+return'http://127.0.0.1:'+ffServer.address().port+ffJob.id});

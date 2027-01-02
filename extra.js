@@ -39,3 +39,16 @@ if(tvOn>=0)btn(b,'Ferma sulla TV',async()=>{await desk.cast(tvOn,'');tvOn=-1;pla
 const play2=play;
 play=i=>{play2(i);if(window.desk&&tvOn>=0){const c=list[cur];stop();desk.cast(tvOn,c.url).then(r=>note(r.ok?c.name+' sulla TV':'La TV non ha accettato: '+r.err))}};
 if(window.desk){const ip=field('IP della TV (facoltativo)');ip.value=S('tvip','');ip.oninput=()=>W('tvip',ip.value.trim())}
+
+// FFmpeg su Windows: subentra quando il motore normale non ce la fa
+if(window.desk){let mode=0,start=0,timer,job=0;
+async function viaFF(m){clearTimeout(timer);const c=list[cur],v=$('v'),n=++job;mode=m;v.onerror=null;stop();start=c.type=='Diretta'?0:Math.floor(pos[c.url]||0);
+const u=await desk.ff(c.url,m,start);if(n!=job||!u||$('pl').style.display!='flex')return;
+ts=mpegts.createPlayer({type:'mpegts',isLive:true,url:u});ts.attachMediaElement(v);ts.load();v.play().catch(()=>{});bar();note('Motore FFmpeg'+(m==2?' (conversione)':''));watch()}
+function watch(){clearTimeout(timer);const n=job;timer=setTimeout(()=>{const v=$('v');if(n!=job||$('pl').style.display!='flex')return;
+if(v.readyState<2||!v.videoWidth){if(mode<2)viaFF(mode+1);else note('Questo canale non si apre: può essere spento o protetto.')}},mode?15000:10000)}
+const play3=play;play=i=>{job++;mode=0;start=0;play3(i);if(tvOn>=0)return;const c=list[cur];
+if(!/^https?:/i.test(c.url))return viaFF(1);$('v').onerror=()=>viaFF(1);watch()};
+const bar3=bar;bar=()=>{bar3();btn($('bar'),'Converti (FFmpeg)',()=>viaFF(2))};
+const close1=close;close=()=>{job++;clearTimeout(timer);close1()};
+setInterval(()=>{const c=list[cur],v=$('v');if(mode&&start&&c&&c.type!='Diretta'&&v.currentTime>10){pos[c.url]=start+v.currentTime;W('pos',pos)}},5000)}
